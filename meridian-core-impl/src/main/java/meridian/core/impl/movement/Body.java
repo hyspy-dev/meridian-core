@@ -222,6 +222,35 @@ public final class Body {
         own.clear();
     }
 
+    /** Done once every server teleport sent so far is answered: the body stands where the last put it. */
+    private CompletableFuture<Void> teleportsTaken;
+
+    /**
+     * Done once the body stands where the server's teleports put it - at once when none waits for its
+     * answer, or when the body is gone (reset). A headless body moves to a teleport only when its
+     * answer passes the client's side, after the packets that came with the teleport have been read:
+     * alive again after a death, the window's closing comes in the same breath as the teleport to the
+     * respawn point, and the body still stands where it died.
+     */
+    synchronized CompletableFuture<Void> teleportsTaken() {
+        if (pendingTeleports.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        if (teleportsTaken == null) {
+            teleportsTaken = new CompletableFuture<>();
+        }
+        return teleportsTaken;
+    }
+
+    /** No server teleport waits any more: what waited for that goes on - off the body's lock. */
+    private void teleportsSettled() {
+        CompletableFuture<Void> f = teleportsTaken;
+        teleportsTaken = null;
+        if (f != null) {
+            CompletableFuture.runAsync(() -> f.complete(null));
+        }
+    }
+
     /** A client position the body did not send: initial placement or a teleport's answer. */
     synchronized void sentByOther(ClientMovement m) {
         // The answer to a server teleport is never the body's own report, even where it lands on a
@@ -278,6 +307,9 @@ public final class Body {
         }
         quiet = false;
         wake();
+        if (pendingTeleports.isEmpty()) {
+            teleportsSettled();
+        }
     }
 
     /**
@@ -288,6 +320,7 @@ public final class Body {
                                boolean onGround, boolean flying) {
         stop();
         pendingTeleports.clear();
+        teleportsSettled();
         lookTo = null;
         answerTurns(false);
         state = new BodyState();
@@ -360,6 +393,7 @@ public final class Body {
     synchronized void reset() {
         stop();
         pendingTeleports.clear();
+        teleportsSettled();
         own.clear();
         lookTo = null;
         answerTurns(false);

@@ -269,6 +269,11 @@ final class ChainWalk {
     }
 
     /** The root the walk stands in now: the chain's own, or one a {@code Replace} entered. */
+    /** The operation counter the walk stands on within {@link #currentRoot}, or {@code -1} once done. */
+    int currentCounter() {
+        return done ? -1 : counter;
+    }
+
     int currentRoot() {
         return compiled.rootId();
     }
