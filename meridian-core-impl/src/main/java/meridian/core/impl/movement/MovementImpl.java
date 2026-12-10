@@ -594,6 +594,11 @@ public final class MovementImpl implements Movement {
         return s != null ? new Vec3(s.x, s.y, s.z) : trackedFeet.get();
     }
 
+    /** Done once the body stands where the server's teleports put it ({@link Body#teleportsTaken}). */
+    public CompletableFuture<Void> teleportsTaken() {
+        return body.teleportsTaken();
+    }
+
     @Override
     public boolean onGround() {
         BodyState s = body.snapshot();

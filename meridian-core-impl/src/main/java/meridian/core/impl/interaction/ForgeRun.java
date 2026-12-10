@@ -628,6 +628,13 @@ final class ForgeRun {
                 // The server ran an operation the walk never did: it went on where the walk ended.
                 parted = idx;
                 break;
+            } else if (idx == lane.walk.position()
+                    && (d.operationCounter != lane.walk.currentCounter() || d.rootInteraction != lane.walk.currentRoot())) {
+                // The server ran another operation at the index the walk stands on - one waiting
+                // for the server, say: an earlier operation ended otherwise there and sent it down
+                // another branch. Waiting on would wait for an answer the server never gives.
+                parted = idx;
+                break;
             }
         }
         if (parted == null && lane.serverState != InteractionState.NotFinished && !lane.walk.done()
