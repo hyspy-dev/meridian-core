@@ -34,7 +34,9 @@ final class ChunkViewHandler implements PacketHandler {
         // Both forms of unload. The batched one is what this build actually sends - a move of any
         // size unloads more than one thing at a time - so holding back only the single form left
         // the client dropping chunks the whole time this was supposed to be keeping them.
-        if (view.keepLoaded() && (packet instanceof UnloadChunk || packet instanceof UnloadChunks)) {
+        // An entity's own grid of chunks is not the view: its unloads go through.
+        if (view.keepLoaded() && (packet instanceof UnloadChunk || packet instanceof UnloadChunks)
+                && !ChunkGrids.foreign(packet)) {
             return Action.DROP;
         }
 

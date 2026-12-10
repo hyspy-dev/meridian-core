@@ -32,6 +32,9 @@ final class ChunkObserver implements PacketHandler {
 
     @Override
     public Action handleS2C(ChannelHandlerContext ctx, Packet packet, ProxySession session) {
+        if (ChunkGrids.foreign(packet)) {
+            return Action.FORWARD;      // an entity's own grid of chunks, not the world
+        }
         if (packet instanceof SetChunk setChunk) {
             tracker.onSetChunk(setChunk);
         } else if (packet instanceof meridian.protocol.packets.world.SetColumn column) {

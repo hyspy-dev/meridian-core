@@ -39,6 +39,9 @@ final class WorldChunksHandler implements PacketHandler {
 
     @Override
     public Action handleS2C(ChannelHandlerContext ctx, Packet packet, ProxySession session) {
+        if (ChunkGrids.foreign(packet)) {
+            return Action.FORWARD;      // an entity's own grid of chunks: its coordinates are not the world's
+        }
         if (packet instanceof SetChunk c) {
             chunks.onSection(c.x, c.y, c.z, c.data, c.localLight, c.globalLight);
         } else if (packet instanceof SetFluids f) {

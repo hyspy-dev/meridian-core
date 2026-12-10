@@ -7,6 +7,16 @@ import meridian.protocol.ChangeStatBehaviour;
 import meridian.protocol.ChangeStatInteraction;
 import meridian.protocol.EntityStatResetBehavior;
 import meridian.protocol.EntityStatType;
+import meridian.protocol.EntityStatAddUpdate;
+import meridian.protocol.EntityStatInitUpdate;
+import meridian.protocol.EntityStatMaxUpdate;
+import meridian.protocol.EntityStatMaximizeUpdate;
+import meridian.protocol.EntityStatMinUpdate;
+import meridian.protocol.EntityStatMinimizeUpdate;
+import meridian.protocol.EntityStatPutModifierUpdate;
+import meridian.protocol.EntityStatRemoveModifierUpdate;
+import meridian.protocol.EntityStatResetUpdate;
+import meridian.protocol.EntityStatSetUpdate;
 import meridian.protocol.EntityStatUpdate;
 import meridian.protocol.Modifier;
 import meridian.protocol.ModifierTarget;
@@ -61,44 +71,40 @@ public final class StatSheet {
 
     /** One change the server sent for stat {@code index}. */
     public synchronized void apply(int index, EntityStatUpdate change) {
-        if (change == null || change.op == null) {
-            return;
-        }
-        if (change.op == meridian.protocol.EntityStatOp.Remove) {
-            stats.remove(index);
+        if (change == null) {
             return;
         }
         Stat s = stats.computeIfAbsent(index, this::fresh);
-        switch (change.op) {
-            case Init -> {
+        switch (change) {
+            case EntityStatInitUpdate init -> {
                 s.modifiers.clear();
-                if (change.modifiers != null) {
-                    change.modifiers.forEach((k, m) -> {
-                        if (m != null) s.modifiers.put(k, m);
+                if (init.modifiers != null) {
+                    init.modifiers.forEach((k, m) -> {
+                        if (k != null && m != null) s.modifiers.put(k, m);
                     });
                 }
                 bounds(index, s);
-                s.value = clamp(change.value, s);
+                s.value = clamp(init.value, s);
             }
-            case PutModifier -> {
-                if (change.modifierKey != null && change.modifier != null) {
-                    s.modifiers.put(change.modifierKey, change.modifier);
+            case EntityStatPutModifierUpdate put -> {
+                if (put.key != null && put.modifier != null) {
+                    s.modifiers.put(put.key, put.modifier);
                 }
                 bounds(index, s);
             }
-            case RemoveModifier -> {
-                if (change.modifierKey != null) {
-                    s.modifiers.remove(change.modifierKey);
+            case EntityStatRemoveModifierUpdate remove -> {
+                if (remove.key != null) {
+                    s.modifiers.remove(remove.key);
                 }
                 bounds(index, s);
             }
-            case Add -> s.value = clamp(s.value + change.value, s);
-            case Set -> s.value = clamp(change.value, s);
-            case Min -> s.value = clamp(Math.min(s.value, change.value), s);
-            case Max -> s.value = clamp(Math.max(s.value, change.value), s);
-            case Minimize -> s.value = s.min;
-            case Maximize -> s.value = s.max;
-            case Reset -> {
+            case EntityStatAddUpdate add -> s.value = clamp(s.value + add.amount, s);
+            case EntityStatSetUpdate set -> s.value = clamp(set.value, s);
+            case EntityStatMinUpdate min -> s.value = clamp(Math.min(s.value, min.value), s);
+            case EntityStatMaxUpdate max -> s.value = clamp(Math.max(s.value, max.value), s);
+            case EntityStatMinimizeUpdate ignored -> s.value = s.min;
+            case EntityStatMaximizeUpdate ignored -> s.value = s.max;
+            case EntityStatResetUpdate ignored -> {
                 EntityStatType type = types.get(index);
                 boolean toMax = type != null && type.resetBehavior == EntityStatResetBehavior.MaxValue;
                 s.value = toMax ? s.max : clamp(type != null ? type.value : s.value, s);

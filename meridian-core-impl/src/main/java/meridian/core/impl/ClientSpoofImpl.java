@@ -7,8 +7,13 @@ import java.util.function.Supplier;
 import meridian.api.session.ProxySession;
 import meridian.core.api.ClientSpoof;
 import meridian.protocol.ComponentUpdate;
-import meridian.protocol.EntityStatOp;
 import meridian.protocol.EntityStatType;
+import meridian.protocol.EntityStatAddUpdate;
+import meridian.protocol.EntityStatInitUpdate;
+import meridian.protocol.EntityStatMaxUpdate;
+import meridian.protocol.EntityStatMinUpdate;
+import meridian.protocol.EntityStatMinimizeUpdate;
+import meridian.protocol.EntityStatSetUpdate;
 import meridian.protocol.EntityStatUpdate;
 import meridian.protocol.EntityStatsUpdate;
 import meridian.protocol.EntityUpdate;
@@ -147,9 +152,7 @@ final class ClientSpoofImpl implements ClientSpoof {
             OptionalInt me = entities.localEntityId();
             OptionalInt health = player.statIndex(HEALTH);
             if (me.isPresent() && health.isPresent()) {
-                EntityStatUpdate zero = new EntityStatUpdate();
-                zero.op = EntityStatOp.Set;
-                zero.value = 0.0f;
+                EntityStatUpdate zero = new EntityStatSetUpdate(false, 0.0f);
                 EntityStatsUpdate stats = new EntityStatsUpdate();
                 stats.entityStatUpdates.put(health.getAsInt(), new EntityStatUpdate[]{zero});
                 EntityUpdate update = new EntityUpdate(me.getAsInt(), null, new ComponentUpdate[]{stats});
@@ -360,11 +363,19 @@ final class ClientSpoofImpl implements ClientSpoof {
             return false;
         }
         boolean changed = false;
-        for (EntityStatUpdate change : changes) {
-            if (change != null && change.value < floor) {
-                change.value = floor;
-                changed = true;
+        for (int i = 0; i < changes.length; i++) {
+            switch (changes[i]) {
+                case EntityStatInitUpdate init when init.value < floor -> init.value = floor;
+                case EntityStatSetUpdate set when set.value < floor -> set.value = floor;
+                case EntityStatMinUpdate min when min.value < floor -> min.value = floor;
+                case EntityStatMaxUpdate max when max.value < floor -> max.value = floor;
+                case EntityStatAddUpdate add when add.amount < floor -> add.amount = floor;
+                case EntityStatMinimizeUpdate down -> changes[i] = new EntityStatSetUpdate(down.predictable, floor);
+                case null, default -> {
+                    continue;
+                }
             }
+            changed = true;
         }
         return changed;
     }

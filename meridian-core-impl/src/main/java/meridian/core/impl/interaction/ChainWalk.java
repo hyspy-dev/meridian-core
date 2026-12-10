@@ -268,6 +268,11 @@ final class ChainWalk {
         return compiled.op(counter) instanceof FlatOp.Node n ? n.interaction() : null;
     }
 
+    /** The operation counter the walk stands on within {@link #currentRoot}, or {@code -1} once done. */
+    int currentCounter() {
+        return done ? -1 : counter;
+    }
+
     /** The root the walk stands in now: the chain's own, or one a {@code Replace} entered. */
     int currentRoot() {
         return compiled.rootId();

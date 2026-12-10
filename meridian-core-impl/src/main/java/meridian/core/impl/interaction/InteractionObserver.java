@@ -1,5 +1,6 @@
 package meridian.core.impl.interaction;
 
+import meridian.core.impl.ChunkGrids;
 import io.netty.channel.ChannelHandlerContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -64,7 +65,7 @@ final class InteractionObserver implements PacketHandler {
                 control.onClientChain(chain);
                 // The client does not stream the looked-at block; its own
                 // interaction chains are the reliable target source.
-                if (chain.data != null) {
+                if (chain.data != null && chain.data.chunkGridNetworkId == ChunkGrids.MAIN) {
                     control.onTargetBlock(chain.data.blockPosition);
                 }
                 changed |= translateC2S(chain);

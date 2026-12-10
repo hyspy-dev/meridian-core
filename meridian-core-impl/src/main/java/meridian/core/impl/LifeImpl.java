@@ -49,6 +49,16 @@ final class LifeImpl implements Life {
     static final String RESPAWN_BUTTON = "#RespawnButton";
     /** Around where the player died, this far each way, is looked through for what they dropped. */
     static final int DROPS_AROUND = 4;
+    /**
+     * How long a headless body that goes back for its things lies dead before pressing Respawn: what
+     * a death drops is stored by the server only once its first save is due ({@code Dirty}'s
+     * {@code DEFAULT_ENTITY_SAVE_COOLDOWN_SECONDS}, 5 s of the world's time, 0.8.0), and a chunk let go
+     * before that takes the drops with it - alive again far off, the body leaves the place at once, and
+     * back there nothing lies (10.12, the stand: a pie kept 6 s outlived its chunk going, one left at
+     * once never came back). A margin over the server's 5 s for its ticks running late; a player on the
+     * death window waits as long.
+     */
+    static final java.time.Duration DROPS_KEPT = java.time.Duration.ofSeconds(7);
 
     private final MovementImpl movement;
     private final SessionHolder sessions;
@@ -167,10 +177,24 @@ final class LifeImpl implements Life {
                 log.warn("meridian-core: a life listener failed on a death", e);
             }
         }
-        if (HeadlessClientHandler.headlessOf(session) != null) {
-            // Nobody to press the button: pressed for them - after this packet's own acknowledgement
+        if (HeadlessClientHandler.headlessOf(session) != null && !leaving) {
+            // Nobody to press the button: pressed for them (unless a listener left at the death: a
+            // respawn under way when the word that it is leaving comes keeps the server from reading it) - after this packet's own acknowledgement
             // (the headless client's, sent in this same pass), which the server wants first.
-            scheduler.schedule(this::respawn, java.time.Duration.ZERO);
+            // Going back for the things, it lies there until the server has stored what it dropped
+            // (DROPS_KEPT); else at once.
+            if (goBack) {
+                log.info("meridian-core: lying dead {} s for the server to store what was dropped, then Respawn",
+                        DROPS_KEPT.toSeconds());
+            }
+            scheduler.schedule(this::respawnByItself, goBack ? DROPS_KEPT : java.time.Duration.ZERO);
+        }
+    }
+
+    /** The headless body's own press, unless it is alive already, or a press is under way. */
+    private void respawnByItself() {
+        if (dead && reviving == null) {
+            respawn();
         }
     }
 
@@ -229,9 +253,13 @@ final class LifeImpl implements Life {
         if (live == null) {
             return false;
         }
+        leaving = true;
         leave(live, why);
         return true;
     }
+
+    /** The session is leaving: nothing more is said to the server for it (no Respawn pressed). */
+    private volatile boolean leaving;
 
     /**
      * As a player quitting does: the game's own word that it is leaving (the server takes the player
@@ -262,7 +290,7 @@ final class LifeImpl implements Life {
     @Override
     public CompletableFuture<Boolean> respawn() {
         ProxySession live = sessions.get().orElse(null);
-        if (!dead || live == null) {
+        if (!dead || live == null || leaving) {
             return CompletableFuture.completedFuture(false);
         }
         String press = respawnData;
@@ -305,7 +333,9 @@ final class LifeImpl implements Life {
         // Counted by what the player came to carry more of: the things are picked up by coming near
         // them, most of them on the way in, before anything is "picked up" on purpose.
         long before = gained.getAsLong();
-        return w.travel(Goal.near(cell, 1.5)).thenCompose(r -> {
+        // From where the respawn put the body: its teleport comes with the death window's closing, and
+        // until its answer has passed the body stands where it died - "there" already, nothing picked up.
+        return movement.teleportsTaken().thenCompose(v -> w.travel(Goal.near(cell, 1.5))).thenCompose(r -> {
             if (r.status() != NavResult.Status.ARRIVED) {
                 log.info("meridian-core: did not get back to {} ({})", cell, r.status());
                 return CompletableFuture.completedFuture(new Recovered(false, 0, "did not get back there: " + r.status()));

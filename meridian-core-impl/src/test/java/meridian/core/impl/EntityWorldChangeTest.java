@@ -31,7 +31,7 @@ public class EntityWorldChangeTest {
         item.item = new ItemWithAllMetadata();
         item.item.itemId = "Ore_Copper";
         item.item.quantity = 3;
-        update(tracker, 7, position(2), new NameplateUpdate("OldPlayer"), new PlayerSkinUpdate());
+        update(tracker, 7, position(2), new NameplateUpdate("OldPlayer", null), new PlayerSkinUpdate());
         update(tracker, 8, position(3), item);
         check(tracker.isPlayer(7) && tracker.itemQuantityOf(8) == 3, "old world not populated");
 

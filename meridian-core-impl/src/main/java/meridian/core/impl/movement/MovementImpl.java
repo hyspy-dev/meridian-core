@@ -414,6 +414,35 @@ public final class MovementImpl implements Movement {
         }
     }
 
+    /** The block types core keeps the body off ({@code hurts}) and those it goes through at a cost ({@code slows}). */
+    public java.util.Map<String, Object> hazards() {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>(terrain.hazards());
+        java.util.function.Function<meridian.protocol.BlockType, java.util.List<String>> why = harmWhy;
+        if (why != null) {
+            java.util.Map<String, java.util.List<String>> reasons = new java.util.TreeMap<>();
+            terrain.touchChained().forEach((name, type) -> {
+                java.util.List<String> w = why.apply(type);
+                if (!w.isEmpty()) {
+                    reasons.put(name, w);
+                }
+            });
+            out.put("why", reasons);
+        }
+        return out;
+    }
+
+    private volatile java.util.function.Function<meridian.protocol.BlockType, java.util.List<String>> harmWhy;
+
+    /** What tells why a block type hurts, for {@link #hazards}. */
+    public void harmWhy(java.util.function.Function<meridian.protocol.BlockType, java.util.List<String>> why) {
+        this.harmWhy = why;
+    }
+
+    /** Changes whenever the server's effect catalog does. */
+    public int effectsVersion() {
+        return around.effectsVersion();
+    }
+
     /**
      * The server's entity effect at this index ({@code UpdateEntityEffects}) - core's one catalog
      * of them, kept for what effects do to the body - or {@code null}.
@@ -556,13 +585,18 @@ public final class MovementImpl implements Movement {
         Door door = terrain.door(b);
         BlockPos at = door == Door.NONE ? null : new BlockPos(b.x(), b.y(), b.z());
         return new Cell(solid, climbable, f == null ? null : f.name(), swim, terrain.burns(cell.x(), cell.y(), cell.z()),
-                door, at);
+                door, at, terrain.slows(cell.x(), cell.y(), cell.z()));
     }
 
     @Override
     public Vec3 position() {
         BodyState s = body.snapshot();
         return s != null ? new Vec3(s.x, s.y, s.z) : trackedFeet.get();
+    }
+
+    /** Done once the body stands where the server's teleports put it ({@link Body#teleportsTaken}). */
+    public CompletableFuture<Void> teleportsTaken() {
+        return body.teleportsTaken();
     }
 
     @Override

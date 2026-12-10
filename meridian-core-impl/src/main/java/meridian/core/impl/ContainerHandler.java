@@ -66,13 +66,15 @@ final class ContainerHandler implements PacketHandler {
         if (chain == null || depth > 4) {
             return;
         }
-        if (chain.data != null && chain.data.blockPosition != null) {
+        // A block on an entity's own chunk grid has the grid's coordinates, not the world's.
+        if (chain.data != null && chain.data.blockPosition != null
+                && chain.data.chunkGridNetworkId == ChunkGrids.MAIN) {
             var block = chain.data.blockPosition;
             containers.onTargetBlock(block.x, block.y, block.z);
         }
         if (chain.interactionData != null) {
             for (InteractionSyncData op : chain.interactionData) {
-                if (op != null && op.blockPosition != null) {
+                if (op != null && op.blockPosition != null && op.chunkGridNetworkId == ChunkGrids.MAIN) {
                     containers.onTargetBlock(op.blockPosition.x, op.blockPosition.y,
                             op.blockPosition.z);
                 }

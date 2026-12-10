@@ -222,6 +222,35 @@ public final class Body {
         own.clear();
     }
 
+    /** Done once every server teleport sent so far is answered: the body stands where the last put it. */
+    private CompletableFuture<Void> teleportsTaken;
+
+    /**
+     * Done once the body stands where the server's teleports put it - at once when none waits for its
+     * answer, or when the body is gone (reset). A headless body moves to a teleport only when its
+     * answer passes the client's side, after the packets that came with the teleport have been read:
+     * alive again after a death, the window's closing comes in the same breath as the teleport to the
+     * respawn point, and the body still stands where it died.
+     */
+    synchronized CompletableFuture<Void> teleportsTaken() {
+        if (pendingTeleports.isEmpty()) {
+            return CompletableFuture.completedFuture(null);
+        }
+        if (teleportsTaken == null) {
+            teleportsTaken = new CompletableFuture<>();
+        }
+        return teleportsTaken;
+    }
+
+    /** No server teleport waits any more: what waited for that goes on - off the body's lock. */
+    private void teleportsSettled() {
+        CompletableFuture<Void> f = teleportsTaken;
+        teleportsTaken = null;
+        if (f != null) {
+            CompletableFuture.runAsync(() -> f.complete(null));
+        }
+    }
+
     /** A client position the body did not send: initial placement or a teleport's answer. */
     synchronized void sentByOther(ClientMovement m) {
         // The answer to a server teleport is never the body's own report, even where it lands on a
@@ -278,6 +307,9 @@ public final class Body {
         }
         quiet = false;
         wake();
+        if (pendingTeleports.isEmpty()) {
+            teleportsSettled();
+        }
     }
 
     /**
@@ -288,6 +320,7 @@ public final class Body {
                                boolean onGround, boolean flying) {
         stop();
         pendingTeleports.clear();
+        teleportsSettled();
         lookTo = null;
         answerTurns(false);
         state = new BodyState();
@@ -360,6 +393,7 @@ public final class Body {
     synchronized void reset() {
         stop();
         pendingTeleports.clear();
+        teleportsSettled();
         own.clear();
         lookTo = null;
         answerTurns(false);
@@ -485,10 +519,12 @@ public final class Body {
                     break;
                 }
             }
-            // Another move waiting: go through this one's point instead of stopping on it.
+            // Another move waiting: go through this one's point instead of stopping on it - unless
+            // something that hurts is beside the point: there the corner is not cut.
             Queued after = queue.peekFirst();
-            current.pilot().through(after != null);
-            current.pilot().ahead(after == null ? null : after.pilot().move());
+            boolean flowing = after != null && !careful(physics, current.pilot().move());
+            current.pilot().through(flowing);
+            current.pilot().ahead(flowing ? after.pilot().move() : null);
             Controls k = current.pilot().next(state);
             if (k != null) {
                 return Neck.follow(state, k, current.pilot().lookYaw(), current.pilot().lookPitch(),
@@ -597,6 +633,12 @@ public final class Body {
         return predictFrom(state.copy(), moves, physics, effects.get(), trace);
     }
 
+    /** A move whose point is beside something that hurts: stopped on, the turn after it made there. */
+    static boolean careful(Physics physics, Movement.Move move) {
+        Vec3 to = move.to();
+        return to != null && physics.terrain().harmBeside(to.x(), to.y(), to.z());
+    }
+
     static Movement.Prediction predictFrom(BodyState s, java.util.List<Movement.Move> moves, Physics physics,
                                            Surroundings.EffectMotion effects, java.util.List<String> trace) {
         int n = 0;
@@ -605,8 +647,9 @@ public final class Body {
         int arrived = 0;
         MoveResult last = new MoveResult(MoveResult.Status.ARRIVED, new Vec3(s.x, s.y, s.z));
         for (int i = 0; i < moves.size(); i++) {
-            Pilot p = new Pilot(moves.get(i), physics, i + 1 < moves.size());
-            p.ahead(i + 1 < moves.size() ? moves.get(i + 1) : null);
+            boolean flowing = i + 1 < moves.size() && !careful(physics, moves.get(i));
+            Pilot p = new Pilot(moves.get(i), physics, flowing);
+            p.ahead(flowing ? moves.get(i + 1) : null);
             while (true) {
                 Controls k = p.next(s);
                 if (k == null) {

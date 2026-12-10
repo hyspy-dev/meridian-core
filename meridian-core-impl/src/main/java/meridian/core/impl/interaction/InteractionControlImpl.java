@@ -1,5 +1,6 @@
 package meridian.core.impl.interaction;
 
+import meridian.core.impl.ChunkGrids;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -585,7 +586,8 @@ public final class InteractionControlImpl implements InteractionControl {
      * real operation sequence — the capture is the simulator's test oracle.
      */
     private void validateVm(SyncInteractionChain captured) {
-        if (captured.data == null || captured.data.blockPosition == null) {
+        if (captured.data == null || captured.data.blockPosition == null
+                || captured.data.chunkGridNetworkId != ChunkGrids.MAIN) {
             return;
         }
         Integer rootId = observedRoot.get(ActionKey.of(captured.interactionType, captured.itemInHandId));
@@ -633,7 +635,8 @@ public final class InteractionControlImpl implements InteractionControl {
         }
         CompiledInteraction compiled = compileRoot(rootId);
         SyncInteractionChain first = seq.get(0).chain();
-        if (compiled == null || first.data == null || first.data.blockPosition == null) {
+        if (compiled == null || first.data == null || first.data.blockPosition == null
+                || first.data.chunkGridNetworkId != ChunkGrids.MAIN) {
             return;
         }
         InteractionContext ctx = contextFor(key.type(), first.data.blockPosition,
@@ -1586,6 +1589,7 @@ public final class InteractionControlImpl implements InteractionControl {
         data.proxyId = new UUID(0L, 0L);
         data.targetSlot = 0; // forks report targetSlot 0, as the client does
         data.blockPosition = block != null ? block.clone() : null;
+        data.chunkGridNetworkId = serverFork.data != null ? serverFork.data.chunkGridNetworkId : ChunkGrids.MAIN;
         if (serverFork.data != null && serverFork.data.entityId >= 0) {
             // A HitEntity fork is aimed at the entity the swing hit.
             EntityTarget hit = reachable(serverFork.data.entityId);
@@ -2154,6 +2158,7 @@ public final class InteractionControlImpl implements InteractionControl {
             c.data = c.data.clone();
             if (c.data.blockPosition != null) {
                 c.data.blockPosition = new BlockPosition(pos.x(), pos.y(), pos.z());
+                c.data.chunkGridNetworkId = ChunkGrids.MAIN;    // pos is a world block
             }
         }
         if (c.interactionData != null) {
@@ -2170,6 +2175,7 @@ public final class InteractionControlImpl implements InteractionControl {
                 if (src.blockPosition != null) {
                     int dy = src.blockPosition.y - templateY;
                     ops[i].blockPosition = new BlockPosition(pos.x(), pos.y() + dy, pos.z());
+                    ops[i].chunkGridNetworkId = ChunkGrids.MAIN;
                 }
             }
             c.interactionData = ops;

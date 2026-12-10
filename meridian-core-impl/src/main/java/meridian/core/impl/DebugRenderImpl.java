@@ -72,7 +72,7 @@ final class DebugRenderImpl implements DebugRender {
         matrix[14] = (float) z;
         matrix[15] = 1.0f;
         s.sendToClient(new DisplayDebug(DebugShape.Cube, matrix,
-                new Vector3f(red, green, blue), seconds, FLAGS, null, opacity));
+                new Vector3f(red, green, blue), seconds, FLAGS, null, opacity, null));
     }
 
     @Override
