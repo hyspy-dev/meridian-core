@@ -167,8 +167,9 @@ final class LifeImpl implements Life {
                 log.warn("meridian-core: a life listener failed on a death", e);
             }
         }
-        if (HeadlessClientHandler.headlessOf(session) != null) {
-            // Nobody to press the button: pressed for them - after this packet's own acknowledgement
+        if (HeadlessClientHandler.headlessOf(session) != null && !leaving) {
+            // Nobody to press the button: pressed for them (unless a listener left at the death: a
+            // respawn under way when the word that it is leaving comes keeps the server from reading it) - after this packet's own acknowledgement
             // (the headless client's, sent in this same pass), which the server wants first.
             scheduler.schedule(this::respawn, java.time.Duration.ZERO);
         }
@@ -229,9 +230,13 @@ final class LifeImpl implements Life {
         if (live == null) {
             return false;
         }
+        leaving = true;
         leave(live, why);
         return true;
     }
+
+    /** The session is leaving: nothing more is said to the server for it (no Respawn pressed). */
+    private volatile boolean leaving;
 
     /**
      * As a player quitting does: the game's own word that it is leaving (the server takes the player
@@ -262,7 +267,7 @@ final class LifeImpl implements Life {
     @Override
     public CompletableFuture<Boolean> respawn() {
         ProxySession live = sessions.get().orElse(null);
-        if (!dead || live == null) {
+        if (!dead || live == null || leaving) {
             return CompletableFuture.completedFuture(false);
         }
         String press = respawnData;

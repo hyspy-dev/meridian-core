@@ -16,9 +16,16 @@ final class ChatImpl implements Chat {
     private static final String NOTICE = "#ffc800";
 
     private final SessionHolder session;
+    private final ChatFeed feed;
 
-    ChatImpl(SessionHolder session) {
+    ChatImpl(SessionHolder session, ChatFeed feed) {
         this.session = session;
+        this.feed = feed;
+    }
+
+    @Override
+    public AutoCloseable listen(java.util.function.Consumer<Line> listener) {
+        return listener == null ? () -> { } : feed.listen(listener);
     }
 
     @Override

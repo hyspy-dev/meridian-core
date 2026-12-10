@@ -28,15 +28,34 @@ public interface Worker {
      * @param wayIn   for a block in the rock, a way in the body's height from where it is broken
      *                from, so the body can walk in after its drop; else only what is on the line
      *                from the eyes
+     * @param breaks  which blocks may be broken on the way to the block - on the line from the eyes,
+     *                in a way in, in a way made to the place it is broken from; {@code null} for
+     *                any. A block it refuses is gone round, never broken: with none of the way's
+     *                blocks allowed only a block in the open is got at
      */
-    record Access(BlockBox within, boolean wayIn) {
+    record Access(BlockBox within, boolean wayIn, java.util.function.Predicate<BlockView> breaks) {
 
         /** Anything in the way, and a way in for a block in the rock. */
-        public static final Access ANY = new Access(null, true);
+        public static final Access ANY = new Access(null, true, null);
+
+        /** {@code breaks} for any block. */
+        public Access(BlockBox within, boolean wayIn) {
+            this(within, wayIn, null);
+        }
 
         /** Only blocks inside {@code box} may be broken to get at the block. */
         public static Access inside(BlockBox box) {
-            return new Access(box, false);
+            return new Access(box, false, null);
+        }
+
+        /** This access, with only the blocks {@code which} allows broken on the way. */
+        public Access breaking(java.util.function.Predicate<BlockView> which) {
+            return new Access(within, wayIn, which);
+        }
+
+        /** Whether a block of this type may be broken on the way. */
+        public boolean mayBreak(BlockView type) {
+            return breaks == null || type == null || breaks.test(type);
         }
     }
 
