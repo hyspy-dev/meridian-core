@@ -325,7 +325,15 @@ final class PathFinder {
                 }
                 Movement.Cell at = w.cell(cx, y, cz);
                 Movement.Cell head = w.cell(cx, y + 1, cz);
-                if (at.hurts() || head.hurts() || at.fluid() != null || head.fluid() != null) {
+                if (at.fluid() != null || head.fluid() != null) {
+                    return false;
+                }
+            }
+            // Nothing that hurts or slows within a hand of the body: a touch on the side is a touch.
+            for (int c = 0; c < 4; c++) {
+                int cx = (int) Math.floor(px + ((c & 1) == 0 ? -half - CLEARANCE : half + CLEARANCE));
+                int cz = (int) Math.floor(pz + ((c & 2) == 0 ? -half - CLEARANCE : half + CLEARANCE));
+                if (burns(w, cx, y, cz) || w.slows(cx, y, cz)) {
                     return false;
                 }
             }
@@ -390,9 +398,13 @@ final class PathFinder {
                         continue;
                     }
                     double top = Math.max(feet, n.feet());
-                    // Both corners leave room for the body: no cutting past a block.
+                    // Both corners leave room for the body: no cutting past a block, nor brushing
+                    // through a bramble or a fire on the corner.
+                    int ty = (int) Math.floor(top + 1e-3);
                     if (!w.fits(n.x() + d[0] + 0.5, top, n.z() + 0.5, caps.height())
-                            || !w.fits(n.x() + 0.5, top, n.z() + d[1] + 0.5, caps.height())) {
+                            || !w.fits(n.x() + 0.5, top, n.z() + d[1] + 0.5, caps.height())
+                            || burns(w, n.x() + d[0], ty, n.z()) || burns(w, n.x(), ty, n.z() + d[1])
+                            || w.slows(n.x() + d[0], ty, n.z()) || w.slows(n.x(), ty, n.z() + d[1])) {
                         continue;
                     }
                 }
@@ -407,11 +419,43 @@ final class PathFinder {
                         continue;
                     }
                 }
+                int fy = (int) Math.floor(feet + 1e-3);
+                if (w.slows(x, fy, z)) {
+                    // A web: gone through only where going round costs more.
+                    cost = cost * SLOW_FACTOR + SLOW_COST;
+                }
+                if (besideHarm(w, x, fy, z)) {
+                    // Next to a cactus or a fire: the body sways as it walks, and a touch on the side
+                    // hurts as one on top does - a step further off is liked better.
+                    cost += BESIDE_HARM_COST;
+                }
                 out.add(new Node(x, y, z, Mode.GROUND, feet, n.g() + cost, guess(x, y, z, goal, caps), n, kind,
                         Gait.RUN));
             }
         }
     }
+
+    /** How far from the body's sides nothing that hurts or slows may be on a straightened line. */
+    private static final double CLEARANCE = 0.2;
+    /** What standing next to something that hurts costs more. */
+    private static final double BESIDE_HARM_COST = 1.5;
+
+    /** Whether something that hurts is beside the body's cells (feet and head) at {@code (x, y, z)}. */
+    private static boolean besideHarm(World w, int x, int y, int z) {
+        for (int[] d : SIDES) {
+            if (burns(w, x + d[0], y, z + d[1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+
+    /** A cell that slows the body (a web) costs this many times its walk ... */
+    private static final double SLOW_FACTOR = 3;
+    /** ... and this many seconds more: a detour of a few blocks is liked better. */
+    private static final double SLOW_COST = 3;
 
     /** The widest gap a leap is looked for over, blocks. */
     private static final int MAX_GAP = 7;
@@ -852,6 +896,11 @@ final class PathFinder {
 
         boolean climb(int x, int y, int z) {
             return cell(x, y, z).climbable();
+        }
+
+        /** Whether the body standing with its feet in cell {@code (x, y, z)} is in something that slows it. */
+        boolean slows(int x, int y, int z) {
+            return cell(x, y, z).slows() || cell(x, y + 1, z).slows();
         }
 
         /** The shut door filling a cell (at it, or its upper half over it), or {@code null}. */

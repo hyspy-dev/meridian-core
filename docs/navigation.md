@@ -70,7 +70,28 @@ So nobody yanks the body from anyone else:
   So a gap of 5 is leapt with a run-up, a gap of 6 with a pull-up at the far side, and a ledge 2 up
   over a gap of 2 with a pull-up.
 - **Doors.** A shut door on the level is a way through. It is opened first.
-- **Diagonals** are walks and swims only, and only where both corners leave room.
+- **What hurts** is never stood in or on. That covers lava and its kin (by the fluid's name), and
+  blocks that hurt a body touching them: a cactus, a bramble, a campfire, a lit brazier, spikes, a
+  snapjaw.
+  - The server has no harmful flag on a block. A body that touches one, in it or standing on it,
+    runs the block's `CollisionEnter` / `Collision` chain. Core reads those chains as the client is
+    sent them (`ContactHarm`): a `DamageEntity` in them hurts; so does an effect they put on that
+    is a debuff, deals damage over time or takes from a stat.
+  - An effect's damage calculator is not sent. An effect with none of those signs (the cactus's
+    one-off hit, a mushroom shelf's fall immunity) is judged by the game's own definition of it in
+    `Assets.zip` (`EffectDamage`). Where that cannot tell, an effect with nothing to show for itself
+    that lasts no more than half a second counts as a hit.
+  - A touch on the side hurts as one on top does. A place beside something that hurts costs 1.5
+    more, a straightened line keeps 0.2 off it, and a corner turned beside it is turned on the spot
+    (the move's point is stopped on, not passed through).
+  - `core <conn> hazards` lists the block types core keeps the body off and those it goes through
+    at a cost, with what their touch chains carry.
+- **What slows** - a web, any block that does not stop the body and slows it
+  (`MovementSettings.HorizontalSpeedMultiplier` under 0.9) - is gone through only where going round
+  costs more: 3 times the walk, plus 3 seconds. A diagonal is not cut past one, nor a straightened
+  line run through one.
+- **Diagonals** are walks and swims only, and only where both corners leave room and neither holds
+  something that hurts or slows.
 - **Costs** are in seconds.
   - A jump up, a pull-up and a leap are costed by length, not time: the blocks across plus the rise,
     at a run. So a shorter way over a ledge or a gap wins over a longer way round it. A leap that
@@ -154,6 +175,14 @@ middle, as a player's does.
   from the block, eyes to its middle, costs more for each block past, so the body steps up to what
   it digs when a nearer place will do. It never stands on the block, nor on a block it breaks first.
   Up to 3 places are tried.
+- **What may be broken on the way** is the `Access`'s:
+  - `within`: only blocks inside that box (a selection dug from inside itself);
+  - `wayIn`: a way the body's height cut to a block in the rock;
+  - `breaks`: only the block types it allows, on the line from the eyes, in a way in and in a way
+    made to the place (`Access.breaking(...)`); a block it refuses is gone round, never broken. The
+    miner passes its Ignore list here, and with "dig other blocks" off, its own targets only: a
+    block walled in by others is then left. With `breaks` set, a block in the way inside the box
+    costs what it costs outside: it is not the job's anyway.
 - **The line from the eyes** to the block is 0.12 thick each side: where it passes that near an edge
   of a block, that block is in the way too. A line that only gets through where two blocks meet at an
   edge or a corner does not get through: a player does not hit through a crack.

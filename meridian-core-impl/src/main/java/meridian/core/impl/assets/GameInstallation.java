@@ -359,6 +359,21 @@ public final class GameInstallation implements AutoCloseable {
         return commonHashes.get(name);
     }
 
+    private volatile java.util.Set<String> commonHashSet;
+
+    /**
+     * Whether the installed game ships a client file with this sha256, under whatever name: the
+     * client has it without being sent it, the way it decides what to ask a server for.
+     */
+    boolean hasCommonHash(String sha256) {
+        java.util.Set<String> set = commonHashSet;
+        if (set == null) {
+            set = java.util.Set.copyOf(commonHashes.values());
+            commonHashSet = set;
+        }
+        return sha256 != null && set.contains(sha256.toLowerCase());
+    }
+
     /** Every file path in the installed game's assets, sorted. */
     List<String> entries() {
         return entries;

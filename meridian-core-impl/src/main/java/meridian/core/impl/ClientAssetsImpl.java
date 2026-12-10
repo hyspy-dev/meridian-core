@@ -30,7 +30,7 @@ import meridian.protocol.packets.setup.RequestCommonAssetsRebuild;
 final class ClientAssetsImpl implements ClientAssets {
 
     /** The server splits at 2.5 MB ({@code ArrayUtil.split(bytes, 2621440)}). */
-    private static final int PART_SIZE = 2_621_440;
+    static final int PART_SIZE = 2_621_440;
 
     private final SessionHolder session;
     /** content hash → the name it was pushed under, for this session. */
@@ -136,60 +136,30 @@ final class ClientAssetsImpl implements ClientAssets {
         }
     }
 
-    /** What the connect-time registration announces: one entry per file, hash and name. */
-    Asset[] connectAssets() {
-        return atConnect.entrySet().stream()
-                .map(e -> new Asset(sha256Hex(e.getValue()), e.getKey()))
-                .toArray(Asset[]::new);
-    }
-
-    /** Whether {@code hash} is one of the connect-time files. */
-    boolean isConnectHash(String hash) {
-        if (hash == null) return false;
-        for (byte[] bytes : atConnect.values()) {
-            if (hash.equalsIgnoreCase(sha256Hex(bytes))) return true;
-        }
-        return false;
+    /** What is registered to be handed over at connect: name → bytes, as of now. */
+    Map<String, byte[]> connectFiles() {
+        return Map.copyOf(atConnect);
     }
 
     /**
-     * Hands the connect-time files the client asked for over, on the session its request is
-     * arriving on, and records every registered file as delivered: the ones it did not ask
-     * for are in its cache already, under the names the announcement gave them. Called once
-     * per connection, ahead of the server's own batch, so the rebuild the server asks for
-     * after that batch indexes these too.
+     * Records what this connection's client was given while it loaded ({@link #deliveredAtConnect}):
+     * every registered file, whether sent now or already in its cache under the announced name.
      */
-    void sendAtConnect(ProxySession live) {
+    void deliveredAtConnect(java.util.Collection<String> names) {
         connectDelivered.clear();
-        int sent = 0;
-        for (Map.Entry<String, byte[]> e : atConnect.entrySet()) {
-            String name = e.getKey();
-            byte[] bytes = e.getValue();
-            String hash = sha256Hex(bytes);
-            connectDelivered.add(name);
-            if (pushed.putIfAbsent(hash, name) != null) {
-                continue;   // already on the client this connection — a second send would disconnect it
-            }
-            byName.put(name, hash);
-            live.sendToClient(new AssetInitialize(new Asset(hash, name), bytes.length));
-            for (int offset = 0; offset < bytes.length; offset += PART_SIZE) {
-                int end = Math.min(offset + PART_SIZE, bytes.length);
-                byte[] part = new byte[end - offset];
-                System.arraycopy(bytes, offset, part, 0, part.length);
-                live.sendToClient(new AssetPart(part));
-            }
-            live.sendToClient(new AssetFinalize());
-            sent++;
-        }
-        if (sent > 0) {
-            // The server asks for a rebuild after its own batch, which follows this one; asking
-            // here too costs a second index pass during the load and guarantees the files are in.
-            live.sendToClient(new RequestCommonAssetsRebuild());
-        }
+        connectDelivered.addAll(names);
     }
 
-    boolean hasConnectAssets() {
-        return !atConnect.isEmpty();
+    /**
+     * Claims {@code hash} for a send under {@code name}: true when it is not on the client yet this
+     * session and the caller is now to send it; false when it is (a second send would disconnect it).
+     */
+    boolean claim(String hash, String name) {
+        if (hash == null || pushed.putIfAbsent(hash, name) != null) {
+            return false;
+        }
+        byName.put(name, hash);
+        return true;
     }
 
     @Override
@@ -220,7 +190,7 @@ final class ClientAssetsImpl implements ClientAssets {
         byName.clear();
     }
 
-    private static String sha256Hex(byte[] bytes) {
+    static String sha256Hex(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (NoSuchAlgorithmException e) {

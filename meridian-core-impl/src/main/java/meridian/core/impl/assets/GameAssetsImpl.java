@@ -34,18 +34,41 @@ public final class GameAssetsImpl implements GameAssets {
     private final Map<String, String> announced;
     private final java.util.Set<String> missingReported = ConcurrentHashMap.newKeySet();
     private final Executor executor;
+    /** This connection's own files: the proxy's copy of the server's, and the player's packs. */
+    private final Layers layers;
+
+    /** Shared by every view of one connection ({@link #at}). */
+    private static final class Layers {
+        volatile AssetStore store;
+        volatile CustomPacks custom = CustomPacks.none();
+    }
 
     /** Starts finding the installation now, on {@code executor}; reads wait for it. */
     public GameAssetsImpl(Optional<Path> game, Optional<Path> user, Executor executor) {
         this(CompletableFuture.supplyAsync(() -> GameInstallation.find(game, user), executor),
-                new ConcurrentHashMap<>(), executor);
+                new ConcurrentHashMap<>(), executor, new Layers());
     }
 
     private GameAssetsImpl(CompletableFuture<Optional<GameInstallation>> installation,
-                           Map<String, String> announced, Executor executor) {
+                           Map<String, String> announced, Executor executor, Layers layers) {
         this.installation = installation;
         this.announced = announced;
         this.executor = executor;
+        this.layers = layers;
+    }
+
+    /** The proxy's copy of this server's files, and the player's own packs, for this connection. */
+    public void layers(AssetStore store, CustomPacks custom) {
+        layers.store = store;
+        layers.custom = custom == null ? CustomPacks.none() : custom;
+    }
+
+    /**
+     * Once the installation is known: whether it ships a client file with a given sha256 - empty
+     * when there is no installation, and so no telling.
+     */
+    public CompletableFuture<Optional<java.util.function.Predicate<String>>> gameHashes() {
+        return installation.thenApply(found -> found.map(i -> (java.util.function.Predicate<String>) i::hasCommonHash));
     }
 
     @Override
@@ -55,7 +78,7 @@ public final class GameAssetsImpl implements GameAssets {
         }
         // The same connection's server files, over the installation that was named.
         return new GameAssetsImpl(CompletableFuture.supplyAsync(() -> GameInstallation.at(where), executor),
-                announced, executor);
+                announced, executor, layers);
     }
 
     /** What this connection's server said it has: {@code WorldSettings.requiredAssets}. */
@@ -102,10 +125,17 @@ public final class GameAssetsImpl implements GameAssets {
         if (path == null) {
             return Optional.empty();
         }
+        Optional<CustomPacks.PackFile> mine = customFile(path);
+        if (mine.isPresent()) {
+            return layers.custom.read(mine.get());
+        }
         Optional<GameInstallation> inst = installation();
         String serverHash = serverOwn(path, inst);
         if (serverHash != null) {
-            Optional<byte[]> own = inst.flatMap(i -> downloaded(i, serverHash));
+            Optional<byte[]> own = kept(serverHash);
+            if (own.isEmpty()) {
+                own = inst.flatMap(i -> downloaded(i, serverHash));
+            }
             if (own.isEmpty() && missingReported.add(path)) {
                 log.info("meridian-core: the server's own {} is not among the game's downloads - not at hand", path);
             }
@@ -131,6 +161,12 @@ public final class GameAssetsImpl implements GameAssets {
                 out.add(path);
             }
         }
+        for (String name : layers.custom.files().keySet()) {
+            String path = COMMON + name;
+            if (path.startsWith(p)) {
+                out.add(path);
+            }
+        }
         return List.copyOf(out);
     }
 
@@ -138,6 +174,9 @@ public final class GameAssetsImpl implements GameAssets {
     public Source source(String path) {
         if (path == null) {
             return Source.NONE;
+        }
+        if (customFile(path).isPresent()) {
+            return Source.CUSTOM;
         }
         Optional<GameInstallation> inst = installation();
         if (serverOwn(path, inst) != null) {
@@ -161,6 +200,31 @@ public final class GameAssetsImpl implements GameAssets {
         }
         String game = inst.map(i -> i.commonHash(name)).orElse(null);
         return hash.equals(game) ? null : hash;
+    }
+
+    /** The player's own file at {@code path}, when one of their packs has it. */
+    private Optional<CustomPacks.PackFile> customFile(String path) {
+        if (!path.startsWith(COMMON)) {
+            return Optional.empty();
+        }
+        return layers.custom.file(path.substring(COMMON.length()));
+    }
+
+    /** A file the proxy kept from this server's stream, by its sha256 (checked when it was kept). */
+    private Optional<byte[]> kept(String sha256) {
+        AssetStore store = layers.store;
+        if (store == null) {
+            return Optional.empty();
+        }
+        return store.file(sha256).flatMap(p -> {
+            try {
+                byte[] bytes = Files.readAllBytes(p);
+                store.used(sha256);
+                return Optional.of(bytes);
+            } catch (IOException e) {
+                return Optional.empty();
+            }
+        });
     }
 
     /** A file the game downloaded, by its sha256 - if it is there and still that file. */

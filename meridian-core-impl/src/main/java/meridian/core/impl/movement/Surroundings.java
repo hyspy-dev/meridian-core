@@ -93,6 +93,14 @@ final class Surroundings {
 
     void effects(UpdateEntityEffects u) {
         merge(effects, u.type, u.entityEffects);
+        effectsVersion++;
+    }
+
+    /** Bumped on every update of the effect catalog. */
+    private volatile int effectsVersion;
+
+    int effectsVersion() {
+        return effectsVersion;
     }
 
     private static <T> void merge(Map<Integer, T> into, UpdateType type, Map<Integer, T> update) {

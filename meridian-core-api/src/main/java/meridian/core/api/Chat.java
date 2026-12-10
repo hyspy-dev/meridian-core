@@ -23,4 +23,26 @@ public interface Chat {
      * @param colourHex CSS-style {@code #rrggbb}
      */
     void send(String text, String colourHex);
+
+    /**
+     * A line the server put in the player's chat.
+     *
+     * @param text what it says, as the game shows it ({@code Steve: hello} for a player's line); a
+     *             line the game translates is given by its key and what fills it in
+     * @param from the player who said it, for a player's line; {@code null} for the server's own
+     * @param said what the player said, without their name; the whole text for the server's own
+     */
+    record Line(String text, String from, String said) {
+    }
+
+    /**
+     * Listens to the chat: every line the server sends the player - other players', the server's -
+     * as the server sent it (core's Anonymize does not star the names here). Not the lines core
+     * itself shows ({@link #send}). Called on the session's thread - be quick.
+     *
+     * @return closing it stops the listening; a core too old to listen never calls
+     */
+    default AutoCloseable listen(java.util.function.Consumer<Line> listener) {
+        return () -> { };
+    }
 }
