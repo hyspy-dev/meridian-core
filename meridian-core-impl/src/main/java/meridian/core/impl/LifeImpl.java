@@ -49,16 +49,6 @@ final class LifeImpl implements Life {
     static final String RESPAWN_BUTTON = "#RespawnButton";
     /** Around where the player died, this far each way, is looked through for what they dropped. */
     static final int DROPS_AROUND = 4;
-    /**
-     * How long a headless body that goes back for its things lies dead before pressing Respawn: what
-     * a death drops is stored by the server only once its first save is due ({@code Dirty}'s
-     * {@code DEFAULT_ENTITY_SAVE_COOLDOWN_SECONDS}, 5 s of the world's time, 0.8.0), and a chunk let go
-     * before that takes the drops with it - alive again far off, the body leaves the place at once, and
-     * back there nothing lies (10.12, the stand: a pie kept 6 s outlived its chunk going, one left at
-     * once never came back). A margin over the server's 5 s for its ticks running late; a player on the
-     * death window waits as long.
-     */
-    static final java.time.Duration DROPS_KEPT = java.time.Duration.ofSeconds(7);
 
     private final MovementImpl movement;
     private final SessionHolder sessions;
@@ -181,13 +171,7 @@ final class LifeImpl implements Life {
             // Nobody to press the button: pressed for them (unless a listener left at the death: a
             // respawn under way when the word that it is leaving comes keeps the server from reading it) - after this packet's own acknowledgement
             // (the headless client's, sent in this same pass), which the server wants first.
-            // Going back for the things, it lies there until the server has stored what it dropped
-            // (DROPS_KEPT); else at once.
-            if (goBack) {
-                log.info("meridian-core: lying dead {} s for the server to store what was dropped, then Respawn",
-                        DROPS_KEPT.toSeconds());
-            }
-            scheduler.schedule(this::respawnByItself, goBack ? DROPS_KEPT : java.time.Duration.ZERO);
+            scheduler.schedule(this::respawnByItself, java.time.Duration.ZERO);
         }
     }
 
