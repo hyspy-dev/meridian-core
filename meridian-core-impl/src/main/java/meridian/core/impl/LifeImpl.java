@@ -171,7 +171,14 @@ final class LifeImpl implements Life {
             // Nobody to press the button: pressed for them (unless a listener left at the death: a
             // respawn under way when the word that it is leaving comes keeps the server from reading it) - after this packet's own acknowledgement
             // (the headless client's, sent in this same pass), which the server wants first.
-            scheduler.schedule(this::respawn, java.time.Duration.ZERO);
+            scheduler.schedule(this::respawnByItself, java.time.Duration.ZERO);
+        }
+    }
+
+    /** The headless body's own press, unless it is alive already, or a press is under way. */
+    private void respawnByItself() {
+        if (dead && reviving == null) {
+            respawn();
         }
     }
 
@@ -310,7 +317,9 @@ final class LifeImpl implements Life {
         // Counted by what the player came to carry more of: the things are picked up by coming near
         // them, most of them on the way in, before anything is "picked up" on purpose.
         long before = gained.getAsLong();
-        return w.travel(Goal.near(cell, 1.5)).thenCompose(r -> {
+        // From where the respawn put the body: its teleport comes with the death window's closing, and
+        // until its answer has passed the body stands where it died - "there" already, nothing picked up.
+        return movement.teleportsTaken().thenCompose(v -> w.travel(Goal.near(cell, 1.5))).thenCompose(r -> {
             if (r.status() != NavResult.Status.ARRIVED) {
                 log.info("meridian-core: did not get back to {} ({})", cell, r.status());
                 return CompletableFuture.completedFuture(new Recovered(false, 0, "did not get back there: " + r.status()));
