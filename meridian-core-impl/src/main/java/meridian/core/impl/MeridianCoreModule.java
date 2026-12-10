@@ -110,15 +110,44 @@ public class MeridianCoreModule implements ProxyModule {
         // The one block property the server never sends - how a block folds a mirror - read from
         // the same files, in the background, once per installation.
         worldState.flips(meridian.core.impl.assets.BlockFlips.lookup(gameAssets, ctx.offloadExecutor()));
+        // The client's files, as one exchange: the server's list, with the files modules hand over
+        // and the player's own packs (<server>/assets_custom/) laid over it; what the client then
+        // asks for is handed over by the proxy where it holds it - including what it kept of this
+        // server's files before (<server>/assets/) - and asked of the server only for the rest,
+        // which is kept as it streams by.
+        java.util.Optional<java.nio.file.Path> serverDir;
+        try {
+            serverDir = ctx.serverDirectory();
+        } catch (NoSuchMethodError olderProxy) {
+            java.nio.file.Path data = ctx.getDataDir();
+            serverDir = java.util.Optional.ofNullable(data == null || data.getParent() == null
+                    || data.getParent().getParent() == null ? null
+                    : data.getParent().getParent().toAbsolutePath().getParent());
+        }
+        meridian.core.impl.assets.AssetStore assetStore = serverDir
+                .map(d -> meridian.core.impl.assets.AssetStore.open(d.resolve("assets"), ctx.offloadExecutor()))
+                .orElse(null);
+        meridian.core.impl.assets.CustomPacks customPacks = serverDir
+                .map(d -> meridian.core.impl.assets.CustomPacks.load(d.resolve("assets_custom"),
+                        d.resolve("assets").resolve("custom-hashes.json")))
+                .orElse(meridian.core.impl.assets.CustomPacks.none());
+        gameAssets.layers(assetStore, customPacks);
+        AssetExchange assetExchange = new AssetExchange(clientAssets, gameAssets, assetStore, customPacks,
+                ctx.offloadExecutor());
         ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY,
-                (direction, session) -> new meridian.core.impl.assets.GameAssetsObserver(gameAssets));
-        // Files that must simply be there: announced to the client with the server's own
-        // (S2C WorldSettings), then served by the proxy when the client asks for them (C2S
-        // RequestAssets), so the server's rebuild indexes them before the block types bind.
-        ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY,
-                (direction, session) -> new ConnectAssetHandler(clientAssets));
+                (direction, session) -> new AssetExchange.Handler(assetExchange));
         ctx.registerHandler(Direction.C2S, HandlerPosition.EARLY,
-                (direction, session) -> new ConnectAssetHandler(clientAssets));
+                (direction, session) -> new AssetExchange.Handler(assetExchange));
+        if (assetStore != null) {
+            ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY,
+                    (direction, session) -> new meridian.core.impl.assets.AssetCaptureHandler(assetStore));
+        }
+        ctx.onShutdown(() -> {
+            customPacks.close();
+            if (assetStore != null) {
+                assetStore.flush();
+            }
+        });
 
         WorldMapImpl worldMap = new WorldMapImpl();
         // The view is built further down (it needs the World facade); the observer reaches it
@@ -245,6 +274,12 @@ public class MeridianCoreModule implements ProxyModule {
                 () -> entityTracker.localPosition().orElse(null),
                 entityTracker::localEntityId, entityTracker::effectIdsOf, clientTeleports);
         ctx.services().provide(meridian.core.api.Movement.class, movement);
+        // Blocks that hurt a body touching them, by the server's own chains for a touch.
+        meridian.core.impl.interaction.ContactHarm contactHarm = new meridian.core.impl.interaction.ContactHarm(
+                interactionRegistry, movement::effect, movement::effectsVersion,
+                new meridian.core.impl.assets.EffectDamage(gameAssets)::damages);
+        terrain.harm(contactHarm::hurts);
+        movement.harmWhy(contactHarm::why);
         // A trip flies only with flight switched on (client-control's Fly): in creative it walks.
         movement.flightOn(clientSpoof::flight);
         movementRef[0] = movement;
@@ -252,7 +287,15 @@ public class MeridianCoreModule implements ProxyModule {
         // Stop old body reports before the headless handler queues a teleport ACK. Both are
         // early, but their order matters: sendAsClient queues onto the connection's event loop.
         ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY,
-                (direction, session) -> new HeadlessClientHandler(entityTracker, userDirFinal));
+                (direction, session) -> new HeadlessClientHandler(entityTracker, userDirFinal,
+                        list -> gameAssets.gameHashes().thenApply(has -> {
+                            if (has.isEmpty()) {
+                                org.slf4j.LoggerFactory.getLogger("meridian-core").info(
+                                        "meridian-core: headless - no game installation to tell its files from the server's: none asked for");
+                                return new meridian.protocol.Asset[0];
+                            }
+                            return assetExchange.botRequest(list, has.get());
+                        })));
         // Last on the client side: what actually goes out - a teleport's answer, core's own teleport.
         ctx.registerHandler(Direction.C2S, HandlerPosition.MONITOR, (direction, session) -> movement.clientObserver());
         // First on the client side: a game's movement, held back while core holds its body, before
@@ -413,8 +456,16 @@ public class MeridianCoreModule implements ProxyModule {
         ctx.services().provide(World.class, world);
 
         // --- Chat: telling the player what happened ---------------------------
-        ChatImpl chat = new ChatImpl(sessionHolder);
+        // EARLY: the server's own lines and list, before Anonymize stars the names in them.
+        ChatFeed chatFeed = new ChatFeed();
+        ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY, (direction, session) -> chatFeed.handler());
+        ChatImpl chat = new ChatImpl(sessionHolder, chatFeed);
         ctx.services().provide(Chat.class, chat);
+
+        // --- ServerPlayers: who is on the server ------------------------------
+        ServerPlayersImpl serverPlayers = new ServerPlayersImpl(playerState::uuid, playerState::name);
+        ctx.registerHandler(Direction.S2C, HandlerPosition.EARLY, (direction, session) -> serverPlayers.handler());
+        ctx.services().provide(meridian.core.api.ServerPlayers.class, serverPlayers);
 
         // --- MapMarkers: every marker on the map, and what the client sees of it
         // One owner for the marker traffic. Two modules forging markers separately would each
@@ -500,7 +551,7 @@ public class MeridianCoreModule implements ProxyModule {
 
         // The services above on the proxy's command channel: core <conn> ..., for driving and
         // checking the forged chains from outside the game.
-        CoreCommands.register(ctx, sessionHolder, anonymizer, entityLabels);
+        CoreCommands.register(ctx, sessionHolder, anonymizer, entityLabels, assetExchange::status);
 
         // Last of core's handlers, at MONITOR: core's readers - the entity tracker among them, which
         // watches at MONITOR - have seen the real names by then, and only what goes on to the game

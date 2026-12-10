@@ -50,6 +50,8 @@ public final class Terrain {
     private final BlockHitboxes hitboxes;
     /** The player's body, from its model ({@link Surroundings#shape}), once movement is wired. */
     private volatile Supplier<Surroundings.BodyShape> body = () -> Surroundings.DEFAULT_SHAPE;
+    /** Which blocks hurt a body touching them; none until core wires it. */
+    private volatile java.util.function.Predicate<BlockType> harm = t -> false;
 
     public Terrain(ChunkTracker chunks, WorldStateImpl world, BlockHitboxes hitboxes) {
         this.chunks = chunks;
@@ -60,6 +62,11 @@ public final class Terrain {
     /** Where the player's body comes from: the model the server sent for it. */
     void body(Supplier<Surroundings.BodyShape> shape) {
         this.body = shape;
+    }
+
+    /** Which block types hurt a body that touches them - in them or standing on them. */
+    public void harm(java.util.function.Predicate<BlockType> hurts) {
+        this.harm = hurts;
     }
 
     private Surroundings.BodyShape shape() {
@@ -188,8 +195,8 @@ public final class Terrain {
         }
         int feetCell = floor(floor + EPS);
         // Wading is standing: water at the feet only. A fluid at the head is swimming; anything
-        // that burns is never stood in.
-        if (burns(x, feetCell, z) || chunks.fluidCellAt(x, feetCell + 1, z) != null) {
+        // that burns is never stood in, nor stood on: a brazier's top hurts as its fire does.
+        if (chunks.fluidCellAt(x, feetCell + 1, z) != null || hurts(cx, floor, cz)) {
             return OptionalDouble.empty();
         }
         return fits(cx, floor, cz, s.halfX(), s.halfZ(), s.height()) ? OptionalDouble.of(floor) : OptionalDouble.empty();
@@ -319,7 +326,7 @@ public final class Terrain {
             return false;
         }
         for (int i = 1; i <= room; i++) {
-            if (!clear(x, y + i, z)) {
+            if (!clear(x, y + i, z) || burns(x, y + i, z)) {
                 return false;
             }
         }
@@ -347,7 +354,9 @@ public final class Terrain {
                 return true;
             }
         }
-        return false;
+        // What the feet stand on is touched too: the block whose top they are on.
+        Placed under = blockAt(cx, floor(feet - EPS), cz);
+        return under != null && harm.test(under.type());
     }
 
     /** The highest solid top under a footprint within [lo, hi), or NaN. */
@@ -370,11 +379,94 @@ public final class Terrain {
         return floor;
     }
 
-    /** Whether a cell holds a fluid that hurts: lava and its kin. */
+    /**
+     * Whether a cell holds something that hurts a body in it or touching it: a fluid like lava, or
+     * a block like a cactus, a campfire, a brazier ({@link #harm}).
+     */
     boolean burns(int x, int y, int z) {
         String fluid = chunks.fluidNameAt(x, y, z);
-        return fluid != null && (fluid.contains("Lava") || fluid.contains("Fire") || fluid.contains("Tar")
-                || fluid.contains("Poison") || fluid.contains("Slime"));
+        if (fluid != null && (fluid.contains("Lava") || fluid.contains("Fire") || fluid.contains("Tar")
+                || fluid.contains("Poison") || fluid.contains("Slime"))) {
+            return true;
+        }
+        Placed b = blockAt(x, y, z);
+        return b != null && harm.test(b.type());
+    }
+
+    /** The names of the block types that hurt a touch, and of those that slow, for a look at what core thinks. */
+    public java.util.Map<String, List<String>> hazards() {
+        List<String> hurt = new ArrayList<>();
+        List<String> slow = new ArrayList<>();
+        for (meridian.core.api.BlockView v : world.allBlockTypes()) {
+            BlockType t = world.blockTypeById(v.id());
+            if (t == null) {
+                continue;
+            }
+            if (harm.test(t)) {
+                hurt.add(v.name());
+            }
+            if (slows(t)) {
+                slow.add(v.name());
+            }
+        }
+        java.util.Collections.sort(hurt);
+        java.util.Collections.sort(slow);
+        return java.util.Map.of("hurts", hurt, "slows", slow);
+    }
+
+    /**
+     * Whether something that hurts is round a body standing with its feet at {@code feet}: in a cell
+     * beside its column, from the level under the feet to the head's. A corner turned there is
+     * turned on the spot, not cut: the body sways a few tenths off its line while it turns.
+     */
+    public boolean harmBeside(double x, double feet, double z) {
+        int cx = floor(x);
+        int cz = floor(z);
+        int top = floor(feet + shape().height() - EPS);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                for (int y = floor(feet + EPS) - 1; y <= top; y++) {
+                    if (burns(cx + dx, y, cz + dz)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** The block types (by name) whose touch runs a chain - those a look at the hazards explains. */
+    java.util.Map<String, BlockType> touchChained() {
+        java.util.Map<String, BlockType> out = new java.util.TreeMap<>();
+        for (meridian.core.api.BlockView v : world.allBlockTypes()) {
+            BlockType t = world.blockTypeById(v.id());
+            if (t != null && t.interactions != null
+                    && (t.interactions.containsKey(meridian.protocol.InteractionType.Collision)
+                    || t.interactions.containsKey(meridian.protocol.InteractionType.CollisionEnter))) {
+                out.put(v.name(), t);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Whether a cell holds a block the body passes through slowly - a web, thick brush: one that
+     * does not stop the body and slows it ({@code MovementSettings.HorizontalSpeedMultiplier}).
+     */
+    public boolean slows(int x, int y, int z) {
+        Placed b = blockAt(x, y, z);
+        return b != null && slows(b.type());
+    }
+
+    private static boolean slows(BlockType t) {
+        if (t.material == BlockMaterial.Solid || t.movementSettings == null) {
+            return false;
+        }
+        var m = t.movementSettings;
+        return !m.isClimbable && m.horizontalSpeedMultiplier > 0 && m.horizontalSpeedMultiplier < 0.9f;
     }
 
     /** The fluid in a cell, or {@code null}. */

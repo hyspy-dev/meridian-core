@@ -47,17 +47,23 @@ final class CoreCommands {
     private final Anonymizer anonymizer;
     private final EntityLabelsImpl labels;
 
-    private CoreCommands(ModuleContext ctx, SessionHolder sessions, Anonymizer anonymizer, EntityLabelsImpl labels) {
+    /** The client-file exchange of this connection, as {@code assets} reports it. */
+    private final java.util.function.Supplier<Map<String, Object>> exchange;
+
+    private CoreCommands(ModuleContext ctx, SessionHolder sessions, Anonymizer anonymizer, EntityLabelsImpl labels,
+                         java.util.function.Supplier<Map<String, Object>> exchange) {
         this.ctx = ctx;
         this.sessions = sessions;
         this.anonymizer = anonymizer;
         this.labels = labels;
+        this.exchange = exchange;
     }
 
     /** Offers the commands; a proxy without a command channel - or too old to have one - has none. */
-    static void register(ModuleContext ctx, SessionHolder sessions, Anonymizer anonymizer, EntityLabelsImpl labels) {
+    static void register(ModuleContext ctx, SessionHolder sessions, Anonymizer anonymizer, EntityLabelsImpl labels,
+                         java.util.function.Supplier<Map<String, Object>> exchange) {
         try {
-            CoreCommands c = new CoreCommands(ctx, sessions, anonymizer, labels);
+            CoreCommands c = new CoreCommands(ctx, sessions, anonymizer, labels, exchange);
             ctx.registerCommand("core", USAGE, c::run);
         } catch (NoSuchMethodError olderProxy) {
             // no command channel there
@@ -118,6 +124,9 @@ final class CoreCommands {
                 yield CompletableFuture.completedFuture(Map.of("pos", p,
                         "hurts", world().hurtsAt(new Vec3(p.x() + 0.5, p.y(), p.z() + 0.5))));
             }
+            case "hazards" -> CompletableFuture.completedFuture(
+                    movementService() instanceof meridian.core.impl.movement.MovementImpl m
+                            ? m.hazards() : Map.of());
             case "move" -> move(args);
             case "body" -> CompletableFuture.completedFuture(body());
             case "hold" -> CompletableFuture.completedFuture(holdKeys(args));
@@ -480,6 +489,7 @@ final class CoreCommands {
         out.put("available", a.available());
         a.gameVersion().ifPresent(v -> out.put("version", v));
         a.gameDirectory().ifPresent(d -> out.put("gameDirectory", d.toString()));
+        out.putAll(exchange.get());
         return out;
     }
 

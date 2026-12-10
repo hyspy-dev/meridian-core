@@ -485,10 +485,12 @@ public final class Body {
                     break;
                 }
             }
-            // Another move waiting: go through this one's point instead of stopping on it.
+            // Another move waiting: go through this one's point instead of stopping on it - unless
+            // something that hurts is beside the point: there the corner is not cut.
             Queued after = queue.peekFirst();
-            current.pilot().through(after != null);
-            current.pilot().ahead(after == null ? null : after.pilot().move());
+            boolean flowing = after != null && !careful(physics, current.pilot().move());
+            current.pilot().through(flowing);
+            current.pilot().ahead(flowing ? after.pilot().move() : null);
             Controls k = current.pilot().next(state);
             if (k != null) {
                 return Neck.follow(state, k, current.pilot().lookYaw(), current.pilot().lookPitch(),
@@ -597,6 +599,12 @@ public final class Body {
         return predictFrom(state.copy(), moves, physics, effects.get(), trace);
     }
 
+    /** A move whose point is beside something that hurts: stopped on, the turn after it made there. */
+    static boolean careful(Physics physics, Movement.Move move) {
+        Vec3 to = move.to();
+        return to != null && physics.terrain().harmBeside(to.x(), to.y(), to.z());
+    }
+
     static Movement.Prediction predictFrom(BodyState s, java.util.List<Movement.Move> moves, Physics physics,
                                            Surroundings.EffectMotion effects, java.util.List<String> trace) {
         int n = 0;
@@ -605,8 +613,9 @@ public final class Body {
         int arrived = 0;
         MoveResult last = new MoveResult(MoveResult.Status.ARRIVED, new Vec3(s.x, s.y, s.z));
         for (int i = 0; i < moves.size(); i++) {
-            Pilot p = new Pilot(moves.get(i), physics, i + 1 < moves.size());
-            p.ahead(i + 1 < moves.size() ? moves.get(i + 1) : null);
+            boolean flowing = i + 1 < moves.size() && !careful(physics, moves.get(i));
+            Pilot p = new Pilot(moves.get(i), physics, flowing);
+            p.ahead(flowing ? moves.get(i + 1) : null);
             while (true) {
                 Controls k = p.next(s);
                 if (k == null) {

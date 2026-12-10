@@ -39,6 +39,8 @@ public final class InteractionRegistry {
     private final Map<Integer, Interaction> interactions = new ConcurrentHashMap<>();
     /** Root-interaction name &rarr; id. */
     private final Map<String, Integer> rootIdByName = new ConcurrentHashMap<>();
+    /** Bumped on every update of either catalog: what was worked out of them is stale after it. */
+    private volatile int version;
 
     // ------------------------------------------------------------------
     // Ingest
@@ -68,6 +70,7 @@ public final class InteractionRegistry {
                 }
             }
         }
+        version++;
         log.info("meridian-core: interaction registry — {} root interaction(s) ({})",
                 roots.size(), packet.type);
     }
@@ -87,6 +90,7 @@ public final class InteractionRegistry {
                 interactions.put(e.getKey(), e.getValue());
             }
         }
+        version++;
         log.info("meridian-core: interaction registry — {} operation node(s) ({})",
                 interactions.size(), packet.type);
     }
@@ -98,6 +102,11 @@ public final class InteractionRegistry {
     /** {@code true} once both registry packets have been observed. */
     boolean ready() {
         return !roots.isEmpty() && !interactions.isEmpty();
+    }
+
+    /** Changes whenever either catalog is updated. */
+    public int version() {
+        return version;
     }
 
     /** Integer id of the root interaction named {@code name}. */

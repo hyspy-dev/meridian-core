@@ -336,9 +336,11 @@ public interface Movement {
      * @param climbable a ladder, a vine, a rope - held on to and climbed
      * @param fluid     the fluid in it, {@code null} for none
      * @param swimmable a fluid the body swims in
-     * @param hurts     lava, fire and their kin
+     * @param hurts     lava, fire and their kin, and blocks that hurt a body touching them - a
+     *                  cactus, a campfire, a lit brazier - by what the server runs on a touch
      * @param door      a door in it, and whether it is open; {@code door} is the cell holding the
      *                  door's block (its lower half), to use it
+     * @param slows     a block the body goes through slowly - a web: passable, at a cost
      */
     /**
      * The boxes of what stops the body in a cell, in world coordinates: a full block's is the cell, a
@@ -350,7 +352,13 @@ public interface Movement {
     }
 
     record Cell(boolean solid, boolean climbable, String fluid, boolean swimmable, boolean hurts, Door doorState,
-                BlockPos door) {
+                BlockPos door, boolean slows) {
+
+        /** A cell that slows nothing - as a core before {@code slows} told it. */
+        public Cell(boolean solid, boolean climbable, String fluid, boolean swimmable, boolean hurts, Door doorState,
+                    BlockPos door) {
+            this(solid, climbable, fluid, swimmable, hurts, doorState, door, false);
+        }
 
         /** Whether the cell holds a door that is shut. */
         public boolean closedDoor() {
