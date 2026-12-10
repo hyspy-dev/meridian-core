@@ -34,7 +34,11 @@ import org.slf4j.LoggerFactory;
  * <p>The proxy has already connected and authenticated. From there the server leads and the client
  * answers (the server's {@code SetupPacketHandler} and {@code GamePacketHandler}):
  * <ol>
- *   <li>{@code WorldSettings} - ask for no assets: an empty list, not none, which would be all of them;</li>
+ *   <li>{@code WorldSettings} - ask for the server's files the way a player does whose cache is the
+ *       proxy's ({@code <server>/assets/}): only those neither the installed game ships nor the proxy
+ *       keeps, so a bot's first visit to a server with mods fetches the mods' files once and later
+ *       ones nothing. Never an empty list taken for none (that would be all of them), and nothing at
+ *       all when there is no installation to tell the game's files from the server's;</li>
  *   <li>{@code WorldLoadFinished} - the view radius, then {@code SetupFinalize};</li>
  *   <li>{@code JoinWorld} - ready for chunks (within 30 s, or the join fails);</li>
  *   <li>{@code SetClientId} - ready for gameplay;</li>
@@ -70,13 +74,18 @@ final class HeadlessClientHandler implements PacketHandler {
     /** The game's user folder: the player's own preferences ({@link PlayerPreferences}) are read from it. */
     private final java.util.Optional<java.nio.file.Path> userDir;
 
+    /** The server's list of files → what to ask it for, once that can be told. */
+    private final java.util.function.Function<Asset[], java.util.concurrent.CompletableFuture<Asset[]>> toAsk;
+
     HeadlessClientHandler(EntityTrackerImpl pose) {
-        this(pose, java.util.Optional.empty());
+        this(pose, java.util.Optional.empty(), list -> java.util.concurrent.CompletableFuture.completedFuture(new Asset[0]));
     }
 
-    HeadlessClientHandler(EntityTrackerImpl pose, java.util.Optional<java.nio.file.Path> userDir) {
+    HeadlessClientHandler(EntityTrackerImpl pose, java.util.Optional<java.nio.file.Path> userDir,
+                          java.util.function.Function<Asset[], java.util.concurrent.CompletableFuture<Asset[]>> toAsk) {
         this.pose = pose;
         this.userDir = userDir;
+        this.toAsk = toAsk;
     }
 
     @Override
@@ -93,11 +102,18 @@ final class HeadlessClientHandler implements PacketHandler {
                 pong.type = type;
                 client.sendAsClient(pong);
             }
-        } else if (packet instanceof WorldSettings) {
-            RequestAssets request = new RequestAssets();
-            request.assets = new Asset[0];
-            client.sendAsClient(request);
-            log.info("meridian-core: headless {} - world settings in, no assets asked for", client.username());
+        } else if (packet instanceof WorldSettings settings) {
+            Asset[] list = settings.requiredAssets;
+            toAsk.apply(list).whenComplete((ask, failed) -> {
+                Asset[] assets = ask == null ? new Asset[0] : ask;
+                if (failed != null) {
+                    log.warn("meridian-core: headless {} - could not tell which files to ask for ({}) - none asked for",
+                            client.username(), failed.toString());
+                }
+                client.sendAsClient(new RequestAssets(assets));
+                log.info("meridian-core: headless {} - world settings in, {} of the server's {} file(s) asked for",
+                        client.username(), assets.length, list == null ? 0 : list.length);
+            });
         } else if (packet instanceof WorldLoadFinished) {
             ViewRadius radius = new ViewRadius();
             radius.value = VIEW_RADIUS;

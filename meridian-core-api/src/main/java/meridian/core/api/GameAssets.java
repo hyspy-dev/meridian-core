@@ -14,10 +14,12 @@ import java.util.Optional;
  * The names the server gives client files - a block type's textures, an asset it announces - are
  * {@code Common/} paths without the {@code Common/}; {@link #common} takes those.
  *
- * <p>A {@code Common/} file is the one this server uses: when the server announced a file of
- * that name that is not the game's own (a mod's, or one it replaced), it is that file, as the game
- * downloaded it; otherwise it is the installed game's. {@code Server/} files are the installed
- * game's alone - a server's own definitions never leave it.
+ * <p>A {@code Common/} file is the one this player's client is given on this server, layer over
+ * layer: a file of that name in the player's own packs ({@code assets_custom/}) first; else the
+ * server's own, when it announced a file of that name that is not the game's (a mod's, or one it
+ * replaced) - kept by the proxy as it streamed by, or as the game downloaded it; else the installed
+ * game's. {@code Server/} files are the installed game's alone - a server's own definitions never
+ * leave it.
  *
  * <p>The installation is the one whose protocol is the one this proxy speaks: the build the
  * launcher started, or else one found in the usual places, the newest if several speak it. With
@@ -31,6 +33,8 @@ public interface GameAssets {
 
     /** Where a file comes from. */
     enum Source {
+        /** The player's own: a file of that name in one of their packs ({@code assets_custom/}). */
+        CUSTOM,
         /** The server's own: a file it announced that the installed game does not have as is. */
         SERVER,
         /** The installed game's. */

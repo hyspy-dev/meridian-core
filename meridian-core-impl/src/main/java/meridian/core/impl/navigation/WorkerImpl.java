@@ -793,8 +793,12 @@ public final class WorkerImpl implements Worker {
                     if (!Boolean.TRUE.equals(tunnelCell(k, keep, player))) {
                         return false;
                     }
-                    if (world.blockAt(k.x(), k.y(), k.z()).isAir()) {
+                    Block here = world.blockAt(k.x(), k.y(), k.z());
+                    if (here.isAir()) {
                         return true;
+                    }
+                    if (!rules.access().mayBreak(here.type())) {
+                        return false;       // not this job's to break: gone round
                     }
                     if (precious(k) || precious(new BlockPos(k.x(), k.y() + 1, k.z()))) {
                         return false;
@@ -944,10 +948,11 @@ public final class WorkerImpl implements Worker {
             if (!live(id)) {
                 return false;
             }
-            if (world.blockAt(p.x(), p.y(), p.z()).isAir()) {
+            Block pb = world.blockAt(p.x(), p.y(), p.z());
+            if (pb.isAir()) {
                 continue;
             }
-            if (!breakInReach(p, rules, broken)) {
+            if (!access.mayBreak(pb.type()) || !breakInReach(p, rules, broken)) {
                 return false;
             }
         }
@@ -962,6 +967,9 @@ public final class WorkerImpl implements Worker {
             }
             BlockPos next = inTheWay.isEmpty() ? target : inTheWay.get(0);
             if (access.within() != null && !next.equals(target) && !access.within().contains(next)) {
+                return false;
+            }
+            if (!next.equals(target) && !access.mayBreak(world.blockAt(next.x(), next.y(), next.z()).type())) {
                 return false;
             }
             if (!breakInReach(next, rules, broken)) {
@@ -1293,13 +1301,16 @@ public final class WorkerImpl implements Worker {
                     }
                     List<BlockPos> passage = List.of();
                     int toBreak = inTheWay.size();
+                    if (!allowed(access, inTheWay)) {
+                        continue;
+                    }
                     if (access.within() != null) {
                         if (!inTheWay.stream().allMatch(access.within()::contains)) {
                             continue;
                         }
                     } else if (!inTheWay.isEmpty() && access.wayIn()) {
                         passage = passage(cell, target);
-                        if (passage == null || passage.contains(under)) {
+                        if (passage == null || passage.contains(under) || !allowed(access, passage)) {
                             continue;
                         }
                         // The way in and what is still on the line: both are broken from here.
@@ -1311,8 +1322,11 @@ public final class WorkerImpl implements Worker {
                     far += isHere ? 0 : PER_WALL_BETWEEN * solidBetween(me, new Vec3(cell.x() + 0.5, feet.getAsDouble(),
                             cell.z() + 0.5));
                     // Inside the box what is in the way is dug anyway: breaking it first costs little,
-                    // and the body stays rather than walking round to a clear line.
-                    double perBlock = access.within() != null ? PER_OWN_OBSTACLE : PER_OBSTACLE;
+                    // and the body stays rather than walking round to a clear line. Not where only some
+                    // of the box's blocks are the job's ({@code breaks}): the rest stays, so a block
+                    // broken for the way costs what it does outside.
+                    double perBlock = access.within() != null && access.breaks() == null ? PER_OWN_OBSTACLE
+                            : PER_OBSTACLE;
                     double cost = toBreak * perBlock + Math.sqrt(distSq(me, eye)) - (isHere ? 2 : 0) + far;
                     if (best == null || cost < best.cost()) {
                         best = new Stand(cell, isHere, cost, passage);
@@ -1330,6 +1344,20 @@ public final class WorkerImpl implements Worker {
      * drops, to where it can be picked up. Nearest first, the block itself left out; {@code null}
      * when a cell is not known or lava is beside one.
      */
+    /** Whether every block of these cells that is not air may be broken by the access. */
+    private boolean allowed(Access access, List<BlockPos> cells) {
+        if (access.breaks() == null) {
+            return true;
+        }
+        for (BlockPos c : cells) {
+            Block b = world.blockAt(c.x(), c.y(), c.z());
+            if (!b.isAir() && !access.mayBreak(b.type())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private List<BlockPos> passage(BlockPos from, BlockPos target) {
         List<BlockPos> cells = new ArrayList<>();
         int x = from.x();
